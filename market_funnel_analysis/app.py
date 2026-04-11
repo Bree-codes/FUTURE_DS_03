@@ -1,58 +1,74 @@
 import streamlit as st
+import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from analysis import *
 
 st.set_page_config(page_title="Marketing Funnel Dashboard", layout="wide")
 
 st.title("📊 Marketing Funnel Analysis Dashboard")
 
 # ------------------------
-# Load Data
+# LOAD DATA
 # ------------------------
-df = load_data("/home/bree/Downloads/olist_closed_deals_dataset.csv")
-df = add_features(df)
+@st.cache_data
+def load_data():
+    leads = pd.read_csv("data/olist_marketing_qualified_leads_dataset.csv")
+    deals = pd.read_csv("data/olist_closed_deals_dataset.csv")
+
+    # Merge datasets
+    df = leads.merge(deals, on="mql_id", how="left")
+
+    # Convert date
+    df['first_contact_date'] = pd.to_datetime(df['first_contact_date'])
+
+    # Create conversion column
+    df['Converted'] = df['won_date'].notna().astype(int)
+
+    return df
+
+df = load_data()
 
 # ------------------------
-# FILTERS (Sidebar)
+# FILTERS
 # ------------------------
 st.sidebar.header("Filters")
 
 # Channel filter
-channels = df['Channel'].unique()
+channels = df['origin'].dropna().unique()
 selected_channels = st.sidebar.multiselect(
     "Select Channel",
-    channels,
+    options=channels,
     default=channels
 )
 
 # Date filter
-df['Date'] = pd.to_datetime(df['Date'])
-min_date, max_date = df['Date'].min(), df['Date'].max()
+min_date = df['first_contact_date'].min()
+max_date = df['first_contact_date'].max()
 
-selected_date = st.sidebar.date_input(
+date_range = st.sidebar.date_input(
     "Select Date Range",
     [min_date, max_date]
 )
 
 # Apply filters
 filtered_df = df[
-    (df['Channel'].isin(selected_channels)) &
-    (df['Date'] >= pd.to_datetime(selected_date[0])) &
-    (df['Date'] <= pd.to_datetime(selected_date[1]))
+    (df['origin'].isin(selected_channels)) &
+    (df['first_contact_date'] >= pd.to_datetime(date_range[0])) &
+    (df['first_contact_date'] <= pd.to_datetime(date_range[1]))
 ]
 
 # ------------------------
 # KPIs
 # ------------------------
-visitors, leads, customers, conversion = kpis(filtered_df)
+total_leads = len(filtered_df)
+customers = filtered_df['Converted'].sum()
+conversion_rate = (customers / total_leads) * 100 if total_leads > 0 else 0
 
-col1, col2, col3, col4 = st.columns(4)
+col1, col2, col3 = st.columns(3)
 
-col1.metric("Visitors", f"{visitors:,}")
-col2.metric("Leads", f"{leads:,}")
-col3.metric("Customers", f"{customers:,}")
-col4.metric("Conversion Rate", f"{conversion:.2f}%")
+col1.metric("Total Leads", f"{total_leads:,}")
+col2.metric("Converted Customers", f"{customers:,}")
+col3.metric("Conversion Rate", f"{conversion_rate:.2f}%")
 
 st.markdown("---")
 
@@ -62,8 +78,8 @@ st.markdown("---")
 st.subheader("Funnel Overview")
 
 fig = go.Figure(go.Funnel(
-    y=["Visitors", "Leads", "Customers"],
-    x=[visitors, leads, customers]
+    y=["Leads", "Customers"],
+    x=[total_leads, customers]
 ))
 
 st.plotly_chart(fig, use_container_width=True)
@@ -71,19 +87,47 @@ st.plotly_chart(fig, use_container_width=True)
 # ------------------------
 # CHANNEL PERFORMANCE
 # ------------------------
-st.subheader("Conversion by Channel")
+st.subheader("Conversion Rate by Channel")
 
-channel_df = channel_performance(filtered_df)
+channel_df = (
+    filtered_df.groupby('origin')['Converted']
+    .mean()
+    .reset_index()
+    .sort_values(by="Converted", ascending=False)
+)
 
 fig2 = px.bar(
     channel_df,
-    x="Channel",
-    y="Visitor_to_Lead",
-    color="Channel",
-    title="Visitor to Lead Conversion"
+    x="origin",
+    y="Converted",
+    color="origin",
+    labels={"origin": "Channel", "Converted": "Conversion Rate"},
 )
 
 st.plotly_chart(fig2, use_container_width=True)
+
+# ------------------------
+# CONVERSION TREND (BONUS 🔥)
+# ------------------------
+st.subheader("Conversion Trend Over Time")
+
+trend_df = (
+    filtered_df.groupby(filtered_df['first_contact_date'].dt.to_period("M"))['Converted']
+    .mean()
+    .reset_index()
+)
+
+trend_df['first_contact_date'] = trend_df['first_contact_date'].astype(str)
+
+fig3 = px.line(
+    trend_df,
+    x="first_contact_date",
+    y="Converted",
+    markers=True,
+    labels={"first_contact_date": "Month", "Converted": "Conversion Rate"}
+)
+
+st.plotly_chart(fig3, use_container_width=True)
 
 # ------------------------
 # DYNAMIC INSIGHTS 🔥
@@ -92,27 +136,21 @@ st.markdown("## 🔍 Key Insights")
 
 if not filtered_df.empty:
 
-    # Best channel
-    best_channel = channel_df.sort_values(
-        by="Visitor_to_Lead", ascending=False
-    ).iloc[0]
-
-    # Worst drop-off
-    avg_drop_vl = filtered_df['Drop_V_to_L'].mean()
-    avg_drop_lc = filtered_df['Drop_L_to_C'].mean()
-
-    biggest_drop = "Visitors → Leads" if avg_drop_vl > avg_drop_lc else "Leads → Customers"
+    best_channel = channel_df.iloc[0]
+    worst_channel = channel_df.iloc[-1]
 
     st.write(f"""
-- **{best_channel['Channel']}** generates the highest quality leads.
+- **{best_channel['origin']}** is the highest-performing channel, generating the most converting leads.
 
-- The biggest drop-off occurs at the **{biggest_drop} stage**, indicating a key optimization opportunity.
+- **{worst_channel['origin']}** has the lowest conversion rate, suggesting low-quality traffic or poor targeting.
 
-👉 This suggests that improving this stage could significantly increase overall conversions.
+- Overall conversion rate is **{conversion_rate:.2f}%**, meaning a significant portion of leads do not convert.
+
+👉 This indicates an opportunity to improve **lead nurturing and sales follow-up processes**.
 """)
 
 else:
-    st.warning("Not enough data for insights")
+    st.warning("Not enough data for insights.")
 
 # ------------------------
 # RECOMMENDATIONS
@@ -120,14 +158,14 @@ else:
 st.markdown("## 💡 Recommendations")
 
 st.write("""
-- Improve landing pages to increase visitor-to-lead conversion
-- Optimize lead nurturing and follow-up processes
-- Invest more in high-performing channels
-- Reduce friction in signup or checkout process
+- Invest more in high-performing channels to maximize ROI  
+- Re-evaluate targeting strategy for low-performing channels  
+- Improve lead nurturing (emails, follow-ups, engagement)  
+- Optimize sales conversion process to reduce drop-offs  
 """)
 
 # ------------------------
 # RAW DATA
 # ------------------------
-with st.expander("View Data"):
+with st.expander("View Raw Data"):
     st.dataframe(filtered_df)
