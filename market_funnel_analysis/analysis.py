@@ -1,32 +1,46 @@
 import pandas as pd
 
-def load_data(path):
-    df = pd.read_csv(path)
-    df.dropna(inplace=True)
-    return df
+def load_data():
+    leads = pd.read_csv("data/olist_marketing_qualified_leads_dataset.csv")
+    deals = pd.read_csv("data/olist_closed_deals_dataset.csv")
 
+    # Merge datasets
+    df = leads.merge(deals, on="mql_id", how="left")
 
-def add_features(df):
-    df['Visitor_to_Lead'] = df['Leads'] / df['Visitors']
-    df['Lead_to_Customer'] = df['Customers'] / df['Leads']
-    df['Visitor_to_Customer'] = df['Customers'] / df['Visitors']
+    # Clean column names (good practice)
+    df.columns = df.columns.str.strip()
 
-    df['Drop_V_to_L'] = 1 - df['Visitor_to_Lead']
-    df['Drop_L_to_C'] = 1 - df['Lead_to_Customer']
+    # Convert dates safely
+    df['first_contact_date'] = pd.to_datetime(df['first_contact_date'], errors='coerce')
+    df['won_date'] = pd.to_datetime(df['won_date'], errors='coerce')
+
+    # Create conversion flag
+    df['Converted'] = df['won_date'].notna().astype(int)
 
     return df
 
 
 def kpis(df):
-    return (
-        df['Visitors'].sum(),
-        df['Leads'].sum(),
-        df['Customers'].sum(),
-        (df['Customers'].sum() / df['Visitors'].sum()) * 100
+    total_leads = len(df)
+    customers = df['Converted'].sum()
+
+    conversion_rate = (
+        (customers / total_leads) * 100
+        if total_leads > 0 else 0
     )
+
+    return total_leads, customers, conversion_rate
 
 
 def channel_performance(df):
-    return df.groupby('Channel')[
-        ['Visitor_to_Lead', 'Lead_to_Customer']
-    ].mean().reset_index()
+    channel_df = (
+        df.groupby('origin')['Converted']
+        .mean()
+        .reset_index()
+        .sort_values(by="Converted", ascending=False)
+    )
+
+    # Convert to percentage (optional but better for visuals)
+    channel_df['Converted'] = channel_df['Converted'] * 100
+
+    return channel_df
