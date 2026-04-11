@@ -132,7 +132,7 @@ st.plotly_chart(fig3, use_container_width=True)
 # ------------------------
 # DYNAMIC INSIGHTS 🔥
 # ------------------------
-st.markdown("## 🔍 Key Insights")
+st.markdown("## Key Insights")
 
 if not filtered_df.empty:
 
@@ -155,7 +155,7 @@ else:
 # ------------------------
 # RECOMMENDATIONS
 # ------------------------
-st.markdown("## 💡 Recommendations")
+st.markdown("## Recommendations")
 
 st.write("""
 - Invest more in high-performing channels to maximize ROI  
